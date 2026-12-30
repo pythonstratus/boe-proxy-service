@@ -165,3 +165,47 @@ In query 5, remove TIN columns from the output before you share it. Then look fo
 **Close the call with:** who owns each follow-up, and whether the tester should compare legacy Dev against modern Dev for sign-off on EN-1676.
 
 Send me the results afterward and I'll help you read them.
+
+
+### 5
+
+The screenshots point to a strong lead for the call: **legacy has more than one version of the RISK function.**
+
+**Legacy Dev (ALS schema):**
+- `Q_RISK_BR`, `Q_RISK_BR_FY26` and `Q_RISK_BR_FY26A` all set RISK.
+- `FY26` is a different version: its lines are shifted by about 30 (1372/1373/1376/1385, compared with 1403/1404/1407/1416 in the other two). `FY26A` lines up with the original `Q_RISK_BR`.
+- `BR103` and `BR107` assign RISK 103 and 107 directly, so they're rule-specific functions.
+
+**Modern Dev:**
+- RISK is set by `ENTITY.SP_COMBO_RISK_ASSESSMENT`, with the same pattern (`and risk = 99`, `table_risk(numrecs-1) := rank`, `SET risk = 99`). That's our port of the Q_RISK_BR logic. A copy also exists under `ENTITYDEV`.
+- I don't see `BR103`, `BR107` or the `Q_RISK_BR*` functions in the ALS list here. They'd sort before `CNT_RISK`, so check that they're not just scrolled off.
+
+**Likely explanation:** an FY26 rule change. If legacy **Prod** calls `Q_RISK_BR_FY26` or `FY26A` while legacy **Dev** and our port follow the older `Q_RISK_BR` logic, the same input could get 99 in Prod and 103/105 in Dev. That fits everything we've seen.
+
+**Questions for Samuel:**
+1. Which RISK function does legacy **Prod's** daily job call: `Q_RISK_BR`, `_FY26` or `_FY26A`? Does legacy Dev call the same one?
+2. What changed in FY26, and which version did `SP_COMBO_RISK_ASSESSMENT` follow when it was ported?
+3. What do BR103 and BR107 do, and is there a BR105?
+
+**Queries to run with him (legacy Prod and legacy Dev):**
+```sql
+-- Versions and when each changed
+SELECT object_name, status, created, last_ddl_time
+FROM all_objects
+WHERE owner = 'ALS'
+  AND (object_name LIKE 'Q_RISK_BR%' OR object_name IN ('BR103','BR105','BR107','CNT_RISK','DIALRISK'))
+ORDER BY object_name;
+
+-- Which code calls each version
+SELECT owner, name, type, referenced_name
+FROM all_dependencies
+WHERE referenced_name LIKE 'Q_RISK_BR%' OR referenced_name LIKE 'BR10%'
+ORDER BY referenced_name, owner, name;
+```
+In modern Dev, run the first query with `owner = 'ENTITY'` and `object_name = 'SP_COMBO_RISK_ASSESSMENT'` as well, so you can see when our port last changed.
+
+**What the answers would mean:**
+- **If Prod calls an FY26 version and Dev doesn't:** this is the cause. Modern needs the FY26 rules, which is a new ETL change, separate from EN-1676.
+- **If both call the same function:** compare that function's source between Prod and Dev, since it may differ under the same name. You can use TOAD's Compare Schemas, or `last_ddl_time`.
+
+On the call, put it this way: *"Legacy has three versions of the risk function, and we need to confirm which one Prod runs. The modern port matches the version legacy Dev runs."*
