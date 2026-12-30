@@ -209,3 +209,31 @@ In modern Dev, run the first query with `owner = 'ENTITY'` and `object_name = 'S
 - **If both call the same function:** compare that function's source between Prod and Dev, since it may differ under the same name. You can use TOAD's Compare Schemas, or `last_ddl_time`.
 
 On the call, put it this way: *"Legacy has three versions of the risk function, and we need to confirm which one Prod runs. The modern port matches the version legacy Dev runs."*
+
+
+### 6
+
+This result changes the picture, and you should raise it on the call: **in legacy Dev, almost every RISK function is INVALID.** That covers BR103, BR107, CNT_RISK, Q_RISK_BR, _DBG, _FY26 and _FY26A. Only DIALRISK is valid. They all have a `last_ddl_time` of **12/1/2026 around 2:13 PM**, so something touched them all at once that day, such as a migration, a grant change or a dependent table change, and they were never recompiled.
+
+**What this means:**
+- An INVALID function fails when it's called. So legacy Dev has probably **not been recalculating RISK since Dec 1**. Its 103/105 values may be stale, or may come from somewhere else.
+- So "legacy Dev agrees with modern" is **weaker evidence** than I said yesterday. Don't present it to the client as proof that the legacy code gives 103/105.
+- Legacy Prod (with valid functions) may be the only environment that actually runs the current legacy rules. That makes the version question, `Q_RISK_BR` vs `_FY26` vs `_FY26A`, even more important.
+
+The empty dependency result means nothing in the database calls these functions. The caller is outside the database, most likely the Pro*C/ETL batch, which `all_dependencies` doesn't track.
+
+**For the call with Samuel:**
+1. In legacy **Prod**, run the same `all_objects` query. Are the functions VALID there, and what are their `last_ddl_time` values?
+2. Ask why they went INVALID in legacy Dev on Dec 1, and whether it's safe to recompile them. That's for Samuel or the DBA to decide. Don't recompile in a shared environment without their OK.
+3. Read-only check for the cause (legacy Dev):
+```sql
+SELECT name, line, text FROM all_errors
+WHERE owner = 'ALS' AND name IN ('Q_RISK_BR','Q_RISK_BR_FY26','Q_RISK_BR_FY26A','BR103','BR107','CNT_RISK')
+ORDER BY name, sequence;
+```
+If it's empty, the objects just need a recompile. If it lists errors, they point to the broken dependency.
+4. In your code search, look for `Q_RISK_BR` in the **legacy Pro*C** repo. That shows which version the batch calls.
+
+**What to say on the call:** *"Modern's sort is fine. For the RISK difference, legacy Dev's risk functions have been INVALID since Dec 1, so legacy Dev isn't a reliable baseline. We need to confirm which risk function version legacy Prod runs and compare it with the modern port (SP_COMBO_RISK_ASSESSMENT)."*
+
+This correction matters: yesterday's argument that "the legacy code and modern agree" relied on legacy Dev, and that no longer holds.
