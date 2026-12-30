@@ -277,3 +277,70 @@ The legacy Prod query did follow the expected rule, so the export may have been 
 | Check how long model rank and alpha scoring take in modern today | Santosh | EN-1884 | Agreed on the call |
 | Hold the ticket until the business team responds | Santosh | EN-1884 | Agreed on the call |
 | Agree with Samuel on who sends the EN-1884 email, and when | Santosh | EN-1884 | Suggested |
+
+
+```
+Hi Sara and Eric,
+
+I reviewed the scoring differences between legacy and modern with Samuel. Here are our findings, and four things we need from you on EN-1676.
+
+
+SUMMARY
+
+- EN-1676 (High Priority order): the priority differences come from four cases. The most likely cause is accrual data, which legacy Prod has and Dev and Test do not. We have not found a problem in the modern sort.
+- EN-1884 (alpha scores): we found the cause of the TDI differences we checked in Dev. The ticket is on hold while Samuel prepares a proposal for the business team.
+
+
+EN-1676: PRIORITY DIFFERENCES
+
+What we compared
+For the RO we tested, four cases have a different priority:
+
+- Case 1: 99a in legacy Prod, 105a in modern Dev
+- Case 2: 99b in legacy Prod, 103b in modern Dev
+- Case 3: 99c in legacy Prod, 103 or 105 with alpha c in modern Dev
+- Case 4: 99d in legacy Prod, 103 or 105 with alpha d in modern Dev
+
+Model rank and alpha are the same in both systems for all four. Only the priority number differs. That moves these cases lower in the modern Dev list, and the rows around them shift too.
+
+Why accrual is the likely cause
+When a case has a lien, extra taxes and fees (accrual) are added to its balance. A case that was already priority 99 stays at 99 when its accrual is above about $1.5 million and its total assessed amount is above about $300,000. Dev and Test do not receive accrual data, so a case there cannot meet this rule and gets its next priority, such as 103 or 105. Model rank does not use accrual, which is why it still matches.
+
+Why we believe modern is on track
+- Modern uses the same sort rule as the legacy code: priority and alpha first, then model rank from highest to lowest.
+- Model rank and alpha match between legacy Prod and modern Dev, including for these four cases.
+- The four priority values are the only differences we found between the legacy Prod query results and modern Dev for this RO.
+- The accrual rule is already part of the modern weekly priority calculation. It has not been tested with real accrual data, because Dev and Test have none.
+
+What is still open
+- We have not yet checked the accrual amounts for these four cases, so accrual is the likely cause and not a confirmed one.
+- We still plan to compare the legacy Dev and modern Dev screens on the same day to confirm the row order. Accrual would not explain a different order among cases with the same priority and alpha.
+
+What to expect during UAT
+Dev and Test will not always match Prod on priority. Accrual is also updated on Tuesdays at 10:00 AM Eastern, so the day of a comparison can change the result.
+
+- If a case is 99 in legacy Prod and 103, 105 or similar in Dev or Test, and model rank and alpha match, it is probably accrual.
+- If anything else differs (model rank, alpha, or a priority where neither side is 99), please report it. Accrual does not explain it.
+
+What we need from you
+1. Can you help us arrange a check of the accrual and total assessed amounts for the four cases in legacy Prod?
+2. Do you agree that differences matching the accrual pattern above can be recorded as probable accrual differences and not as defects?
+3. When you check the sort order, can you compare legacy and modern in the same environment on the same day?
+4. Is a test environment with accrual data possible, so that this rule can be fully tested?
+
+
+EN-1884: ALPHA SCORES (STATUS ONLY)
+
+Alpha is assigned by sorting cases by model rank and dividing the list into groups. We found two weaknesses in the current scoring code, which legacy and modern share:
+
+- Many TDI cases are tied. In our Dev check, 455 of 561 open TDI hold file cases had the same model rank, 0.03. The code has no rule for ordering ties, so the same case can get a different letter in each system.
+- The model rank function sometimes returns -1, an error value, and nothing alerts the team. Those cases sort to the bottom.
+
+Samuel has rebuilt the function and will share a proposal with the business team, including the decisions needed. We are holding EN-1884 until the team responds, so there is nothing for you to do on it today.
+
+
+Please let me know if you see any of this differently, or if you have other examples we should review. I'm happy to set up a short call.
+
+Thank you,
+Santosh
+```
