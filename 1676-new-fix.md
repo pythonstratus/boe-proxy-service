@@ -71,3 +71,34 @@ WHERE a.PROID = 25054517 AND b.RISK = 99
 ORDER BY b.ARISK, b.MODELRANK DESC;
 ```
 If the rows come out in the same order as the screen, our sort is correct. That would mean the legacy spreadsheet differs only because it was taken from different data. If the order doesn't match, the problem is in our code, and I'll trace it.
+
+### 3
+
+This is good news, and it doesn't point to different code in Prod. Here's what the three files show.
+
+**1. Legacy Prod sorts exactly the way we do.** In your first image, every alpha is in ARISK order with MODELRANK descending. For example, 99c goes 26,514, then 23,321, 21,268, 20,917 and down from there. That's the same rule modern uses.
+
+**2. Everything except four rows matches.** Legacy Prod has 4 rows the other two files don't:
+- North Texas (99a, 112,803)
+- Arjumand Hashmi (99b)
+- Trisha Dipprey (99c)
+- TD Nail Bar (99d)
+
+Remove those 4 and the three files are identical row for row, with the same MODELRANK values. So the rows after North Texas aren't really ordered differently. Everything just shifts down because extra cases were inserted. **The difference is which cases exist at RISK 99 for this RO, not the sort.** In modern, North Texas is RISK 105, so it moves out of 99a.
+
+**Two quick checks will pin it down:**
+1. Are `entity-output` and `als-legacy-output` from Dev or Prod? Just yes or no for each.
+2. Please run this in legacy Prod and in modern, wherever the other file came from:
+```sql
+SELECT b.RISK, b.ARISK, b.MODELRANK, a.PROID, SUBSTR(a.NATP,1,30) AS name
+FROM COREDIAL a JOIN TINSUMMARY b ON a.CORESID = b.TINSID
+WHERE a.NATP LIKE 'NORTH TEXAS SERVICE%' OR a.NATP LIKE 'ARJUMAND%'
+   OR a.NATP LIKE 'TRISHA L DIPPREY%' OR a.NATP LIKE 'TD NAIL BAR%';
+```
+The result tells us which kind of problem this is:
+- Same PROID but a different RISK: the nightly risk calculation differs between the environments. That's an ETL or data question, like EN-1884, not an EN-1676 issue.
+- Missing or a different PROID: the case wasn't loaded, or was assigned elsewhere. That's also data.
+
+**3. One open question about the original legacy screen export** (the High Priority sheet). Its order inside each alpha doesn't match legacy's own MODELRANK order. In 99c, for example, Trisha comes first and Law Offices comes last. So the export either sorts by something else or was re-sorted in Excel. In that sheet, is the TIN column ascending within each alpha? Just yes or no, no TINs please.
+
+You're close. The sort code itself looks correct on both sides.
