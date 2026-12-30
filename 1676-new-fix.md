@@ -234,6 +234,65 @@ ORDER BY name, sequence;
 If it's empty, the objects just need a recompile. If it lists errors, they point to the broken dependency.
 4. In your code search, look for `Q_RISK_BR` in the **legacy Pro*C** repo. That shows which version the batch calls.
 
+
+### 7
+
+We treated a case as a TDI when **`TRANTRAIL.SEGIND = 'I'`**. That's the same filter `updt_ent_tdi` uses. The other conditions limit it to open hold file cases that get an alpha score.
+
+**1. The TDI cases we counted**
+
+```sql
+SELECT TRUNC(t.roid/1000000) area, e.grade, e.tinfs, COUNT(*) tdi_cases
+FROM   entity.ent e
+JOIN   entity.trantrail t ON t.tinsid = e.tinsid
+WHERE  t.segind = 'I'                  -- TDI only
+AND    t.status = 'O'                  -- open
+AND    SUBSTR(t.roid,7,2) = '00'       -- hold file
+AND    e.risk > 0                      -- has a priority
+AND    e.grade IN (9,11,12,13)
+GROUP  BY TRUNC(t.roid/1000000), e.grade, e.tinfs
+ORDER  BY 1, 2, 3;
+```
+
+In modern Dev and legacy Dev, this added up to 561 cases on Monday. For legacy, change `entity.` to `als.`.
+
+**2. How a case gets its `SEGIND`**
+
+The legacy load (`c.procE9`, lines 502–590) counts the open modules on each case:
+
+| `SEGIND` | Meaning | Rule |
+|---|---|---|
+| `I` | TDI only | `TDICNT` > 0 and `TDACNT` = 0 (module types F, G, I) |
+| `A` | TDA only | `TDACNT` > 0 and `TDICNT` = 0 (module types A to E) |
+| `C` | Both | Both counts are above 0 |
+
+**So a case with both TDA and TDI modules is `C`, and it isn't in our 561.** That's worth confirming with Samuel. If the 4,008 included `C` cases, that could explain part of the gap.
+
+**3. Check that `SEGIND` matches the counts**
+
+```sql
+SELECT t.segind,
+       CASE WHEN t.tdacnt > 0 AND t.tdicnt > 0 THEN 'C'
+            WHEN t.tdacnt > 0 THEN 'A'
+            WHEN t.tdicnt > 0 THEN 'I'
+            ELSE 'other' END expected_segind,
+       COUNT(*) cases
+FROM   entity.ent e
+JOIN   entity.trantrail t ON t.tinsid = e.tinsid
+WHERE  t.status = 'O' AND SUBSTR(t.roid,7,2) = '00'
+AND    e.risk > 0 AND e.grade IN (9,11,12,13)
+GROUP  BY t.segind,
+       CASE WHEN t.tdacnt > 0 AND t.tdicnt > 0 THEN 'C'
+            WHEN t.tdacnt > 0 THEN 'A'
+            WHEN t.tdicnt > 0 THEN 'I'
+            ELSE 'other' END
+ORDER  BY 1, 2;
+```
+
+For `A`, `C` and `I`, the first two columns should match. I haven't run this one, and I've only seen the `SEGIND` rule in the legacy load, so this also checks whether modern follows it.
+
+All three only read data and show no TINs. What did Samuel decide about the tie-breaker and legacy? Send me the outcome and I'll update the fix and the JIRA summary.
+
 **What to say on the call:** *"Modern's sort is fine. For the RISK difference, legacy Dev's risk functions have been INVALID since Dec 1, so legacy Dev isn't a reliable baseline. We need to confirm which risk function version legacy Prod runs and compare it with the modern port (SP_COMBO_RISK_ASSESSMENT)."*
 
 This correction matters: yesterday's argument that "the legacy code and modern agree" relied on legacy Dev, and that no longer holds.
