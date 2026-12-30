@@ -102,3 +102,66 @@ The result tells us which kind of problem this is:
 **3. One open question about the original legacy screen export** (the High Priority sheet). Its order inside each alpha doesn't match legacy's own MODELRANK order. In 99c, for example, Trisha comes first and Law Offices comes last. So the export either sorts by something else or was re-sorted in Excel. In that sheet, is the TIN column ascending within each alpha? Just yes or no, no TINs please.
 
 You're close. The sort code itself looks correct on both sides.
+
+### 4
+
+Here are notes and queries for the call with Samuel.
+
+**Goal:** find out why 4 cases have RISK 99 in legacy Prod but 103/105 in legacy Dev and modern Dev, when all three load the same files on the same day.
+
+**Facts to open with (they're in your spreadsheets):**
+- Legacy Dev and modern Dev have the same RISK, ARISK and MODELRANK for RO 25054517.
+- Legacy Prod matches them except for 4 cases, which have the same MODELRANK and ARISK but RISK 99 instead of 103/105.
+- So the legacy code and the modern code agree. Legacy Prod is the outlier.
+
+**Questions for Samuel:**
+1. Which program or procedure sets `TINSUMMARY.RISK`, and is it the same build in legacy Prod and legacy Dev?
+2. Does anything in Prod change RISK after the load, such as a manual override, a separate job, or a trigger?
+3. Do the RISK rules read any threshold or code tables? Do those tables match between Prod and Dev?
+4. Does RISK get assigned by ranking or bucketing (NTILE, ROWNUM, "top N")? If it does, a missing tie-breaker could explain it, the same as EN-1884.
+
+**Queries.** Run each in legacy Prod (Samuel) and in legacy Dev (you), then compare. None of them return TINs.
+
+1. Confirm the environment:
+```sql
+SELECT SYS_CONTEXT('USERENV','DB_NAME') db, SYS_CONTEXT('USERENV','SERVICE_NAME') svc, SYSDATE FROM dual;
+```
+2. Find the code that writes RISK:
+```sql
+SELECT owner, name, type, line, TRIM(text) text
+FROM all_source
+WHERE (UPPER(text) LIKE '%RISK%=%' OR UPPER(text) LIKE '%RISK%:=%')
+  AND name IN (SELECT name FROM all_dependencies WHERE referenced_name = 'TINSUMMARY')
+ORDER BY owner, name, line;
+```
+3. Check whether the code versions differ, using the object names from query 2:
+```sql
+SELECT owner, object_name, object_type, last_ddl_time, status
+FROM all_objects
+WHERE object_name IN ('<names from query 2>')
+ORDER BY object_name;
+```
+4. Look for triggers that could change RISK after the load:
+```sql
+SELECT owner, trigger_name, triggering_event, status
+FROM all_triggers WHERE table_name = 'TINSUMMARY';
+```
+5. Compare the 4 cases' other columns:
+```sql
+SELECT b.*
+FROM COREDIAL a JOIN TINSUMMARY b ON a.CORESID = b.TINSID
+WHERE a.PROID = 25054517
+  AND (a.NATP LIKE 'NORTH TEXAS SERVICE%' OR a.NATP LIKE 'ARJUMAND F%'
+    OR a.NATP LIKE 'TRISHA L DIPPREY%' OR a.NATP LIKE 'TD NAIL BAR%');
+```
+In query 5, remove TIN columns from the output before you share it. Then look for any column besides RISK that differs between Prod and Dev. That column is probably what feeds RISK.
+
+**What each result would mean:**
+- **The code differs (last_ddl_time or source):** legacy Prod runs a different build. Modern should match whichever version the business says is correct.
+- **A trigger or override exists in Prod:** RISK is being changed after the load. We'd need to know whether modern should copy that step.
+- **An input column or reference table differs:** it's a data or config difference, not a code bug.
+- **Ranking without a tie-breaker:** same fix as EN-1884.
+
+**Close the call with:** who owns each follow-up, and whether the tester should compare legacy Dev against modern Dev for sign-off on EN-1676.
+
+Send me the results afterward and I'll help you read them.
